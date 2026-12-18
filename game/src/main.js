@@ -1,23 +1,47 @@
-// 11 EMBERS, 1 CALDERA — "Forge Pact Duel"
-// A painted-2D card duel on a volcano forge table. You vs the Caldera Smith.
-// Suit triangle: Ember > Basalt > Ash > Ember. Suit advantage = +4 power.
-// Win rounds to score and burn rival life. Consecutive wins ignite a
-// MAGMA CHAIN (+7). Suit-advantage wins and ties feed the Eruption Meter;
-// at 3/3 the caldera erupts on both duelists.
-// Offline, single file, canvas 2D only — every pixel is painted in code.
-// Scene deep-links (also used for screenshots): ?scene=crisis|title|combo|receipt
-
+// 11 EMBERS, 1 CALDERA — "Forge Pact Duel" (v2, verdict revision)
+// Painted-2D card duel on a volcano forge. You vs three campaign rivals.
+// Systems, all paid in code:
+//  - Suit triangle Ember > Basalt > Ash > Ember; +4 ONLY vs the telegraphed suit.
+//  - 3 forge stations (Anvil/Bellows/Quench): win with a suit to claim its
+//    station; a station you hold gives +2 power to that suit.
+//  - 33 named cards, keyword per suit: BURN +2 burn on a win, GUARD -3 damage
+//    taken on a loss, VEIL steals 3 score when you do not win.
+//  - Named combos with per-card preview: PAIR +5, RUN +6, TRIO +9,
+//    FORGE PACT +12 (all three suits in a row), MAGMA CHAIN +7 (win streak).
+//  - Eruption 3/3 is a choice: VENT (pay score, heal) or LET IT BLOW.
+//  - Campaign: Ashen Gate -> Basalt Stairs -> Caldera Smith, boon draft between.
+// Offline canvas 2D only. Scenes: ?scene=crisis|title|combo|receipt|loss|boon
 "use strict";
-
-/** @typedef {{suit:string, value:number, id:number}} Card */
 
 const W = 1280, H = 720;
 const SUITS = ["EMBER", "BASALT", "ASH"];
 const BEATS = { EMBER: "BASALT", BASALT: "ASH", ASH: "EMBER" };
 const SUIT_COLOR = { EMBER: "#ff7a1a", BASALT: "#e8b23a", ASH: "#cfd8e6" };
 const SUIT_DARK = { EMBER: "#7a2405", BASALT: "#5c4307", ASH: "#39445c" };
+const KEYWORD = { EMBER: "BURN", BASALT: "GUARD", ASH: "VEIL" };
+const KEYWORD_TXT = { EMBER: "win: +2 burn", BASALT: "lose: -3 taken", ASH: "no win: steal 3" };
+const NAMES = {
+  EMBER: ["Spark Imp", "Cinder Fox", "Coal Sprite", "Ember Hound", "Flare Dancer", "Magma Serpent", "Pyre Knight", "Cinder Witch", "Inferno Ram", "Sunforge Titan", "Eleventh Ember"],
+  BASALT: ["Pebble Golem", "Slate Monk", "Anvil Bearer", "Column Warden", "Basalt Ox", "Forge Mason", "Obsidian Guard", "Stair Titan", "Caldera Wall", "Mountain Smith", "First Anvil"],
+  ASH: ["Ash Moth", "Smoke Veil", "Grey Pilgrim", "Cinder Ghost", "Quench Maiden", "Ash Oracle", "Pale Reaper", "Storm of Ash", "Widow of Smoke", "Ashen Queen", "Last Breath"],
+};
+const STATIONS = [
+  { name: "ANVIL", suit: "BASALT", effect: "BASALT +2 while held" },
+  { name: "BELLOWS", suit: "EMBER", effect: "EMBER +2 while held" },
+  { name: "QUENCH", suit: "ASH", effect: "ASH +2 while held" },
+];
+const RIVALS = [
+  { name: "GATE WARDEN", place: "ASHEN GATE", life: 24, blurb: "keeper of the ash road" },
+  { name: "STAIR TITAN", place: "BASALT STAIRS", life: 27, blurb: "he counts every step in stone" },
+  { name: "CALDERA SMITH", place: "THE CALDERA", life: 30, blurb: "keeper of the eleventh ember" },
+];
+const BOONS = [
+  { name: "EMBER HEART", txt: "+8 life every duel", icon: "EMBER" },
+  { name: "BASALT SKIN", txt: "-1 damage taken, always", icon: "BASALT" },
+  { name: "ASH VEIL", txt: "combos pay +3 more", icon: "ASH" },
+];
 const INTENTS = ["AGGRESSIVE", "COUNTER", "GUARD"];
-const MAX_LIFE = 30, MAX_ROUND = 9, HAND_SIZE = 5;
+const MAX_ROUND = 9, HAND_SIZE = 5;
 
 const canvas = document.createElement("canvas");
 canvas.width = W; canvas.height = H;
@@ -25,7 +49,6 @@ canvas.style.cssText = "position:fixed;inset:0;margin:auto;background:#160a06;cu
 document.body.style.cssText = "margin:0;background:#0d0503;overflow:hidden";
 document.body.appendChild(canvas);
 const ctx = canvas.getContext("2d");
-
 function fitCanvas() {
   const s = Math.min(window.innerWidth / W, window.innerHeight / H);
   canvas.style.width = Math.floor(W * s) + "px";
@@ -33,102 +56,128 @@ function fitCanvas() {
 }
 window.addEventListener("resize", fitCanvas); fitCanvas();
 
-// ---------- deterministic rng (stable painted texture + shuffles per seed) ----------
 let seed = 1120261218;
 function rnd() { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; }
 function shuffle(a) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); const t = a[i]; a[i] = a[j]; a[j] = t; } return a; }
 
-// ---------- game state ----------
 const G = {
-  scene: "duel",           // title | duel | receipt
-  phase: "choose",         // choose | reveal
-  round: 4,
-  player: { name: "YOU · EMBERWRIGHT", life: 19, score: 41, hand: [], streak: 1, roundsWon: 2 },
-  rival:  { name: "CALDERA SMITH", life: 16, score: 38, hand: [], streak: 0, roundsWon: 1 },
-  deck: [], discard: [],
-  eruption: 2,             // 0..3
-  intent: "COUNTER",
-  played: null,            // {p:Card, r:Card, pPow, rPow, winner, chain, erupted, dmg}
-  revealT: 0, frozen: false,
-  moment: "ROUND 4 — BOTH HANDS OPEN",
-  momentSub: "The Smith shows his hand. Pick a card and strike.",
-  log: ["R3 · You took the round · Magma Chain armed"],
-  chains: 0, eruptions: 0, hover: -1, shake: 0, flash: 0, time: 0,
-  result: null, campaignNode: 2,
+  scene: "duel", phase: "choose", round: 4, node: 2, boons: [],
+  player: { life: 19, maxLife: 30, score: 41, hand: [], streak: 1, roundsWon: 2 },
+  rival: { life: 16, maxLife: 30, score: 38, hand: [], streak: 0, roundsWon: 1 },
+  deck: [], discard: [], history: [], rivalHistory: [],
+  stations: [ { control: -1, you: 1, him: 2 }, { control: 1, you: 2, him: 1 }, { control: 0, you: 1, him: 1 } ],
+  eruption: 2, intent: "COUNTER", played: null, revealT: 0, frozen: false,
+  moment: "ROUND 4 — BOTH HANDS OPEN", momentSub: "",
+  log: [], chains: 0, eruptions: 0, combos: 0, hover: -1, shake: 0, flash: 0, time: 0,
+  result: null, ventChoice: null,
 };
-window.__forge = G; // QA hook: lets headless tests read real state
+window.__forge = G;
 
-function buildDeck() {
-  const d = []; let id = 0;
-  for (const s of SUITS) for (let v = 1; v <= 11; v++) d.push({ suit: s, value: v, id: id++ });
-  return shuffle(d);
-}
+function card(suit, value) { return { suit, value, name: NAMES[suit][value - 1], keyword: KEYWORD[suit], id: Math.floor(rnd() * 1e9) }; }
+function buildDeck() { const d = []; for (const s of SUITS) for (let v = 1; v <= 11; v++) d.push(card(s, v)); return shuffle(d); }
 function draw(hand) {
   while (hand.length < HAND_SIZE) {
     if (!G.deck.length) { G.deck = shuffle(G.discard.splice(0)); if (!G.deck.length) break; }
     hand.push(G.deck.pop());
   }
 }
-function card(suit, value) { return { suit, value, id: Math.floor(rnd() * 1e9) }; }
+function hasBoon(name) { return G.boons.includes(name); }
 
-function resetMatch(round) {
-  G.round = round; G.phase = "choose"; G.played = null; G.result = null;
-  G.player = { name: "YOU · EMBERWRIGHT", life: MAX_LIFE, score: 0, hand: [], streak: 0, roundsWon: 0 };
-  G.rival = { name: "CALDERA SMITH", life: MAX_LIFE, score: 0, hand: [], streak: 0, roundsWon: 0 };
-  G.deck = buildDeck(); G.discard = []; G.eruption = 0; G.chains = 0; G.eruptions = 0;
+function resetMatch(round, node) {
+  G.round = round; G.node = node; G.phase = "choose"; G.played = null; G.result = null; G.ventChoice = null;
+  const rival = RIVALS[node];
+  G.player = { life: 30 + (hasBoon("EMBER HEART") ? 8 : 0), maxLife: 30 + (hasBoon("EMBER HEART") ? 8 : 0), score: 0, hand: [], streak: 0, roundsWon: 0 };
+  G.rival = { life: rival.life, maxLife: rival.life, score: 0, hand: [], streak: 0, roundsWon: 0 };
+  G.deck = buildDeck(); G.discard = []; G.history = []; G.rivalHistory = [];
+  G.stations = STATIONS.map(() => ({ control: 0, you: 0, him: 0 }));
+  G.eruption = 0; G.chains = 0; G.eruptions = 0; G.combos = 0;
   G.intent = INTENTS[(round - 1) % 3];
   draw(G.player.hand); draw(G.rival.hand);
   G.moment = "ROUND " + round + " — BOTH HANDS OPEN";
-  G.momentSub = "Read his hand. Ember > Basalt > Ash > Ember.";
-  G.log = ["The forge pact is sealed. First to burn the other down."];
+  G.momentSub = "Read the telegraph. Claim stations. Preview every combo.";
+  G.log = ["The forge pact is sealed at " + rival.place + "."];
 }
 
-// The locked crisis checkpoint the game boots into: Round 4, both hands open,
-// eruption meter at 2/3, your Magma Chain armed on a 1-win streak.
+// Crisis checkpoint the game boots into: Round 4 vs the Caldera Smith,
+// stations split, eruption 2/3, combo history loaded so previews are live.
 function crisisState() {
-  resetMatch(4);
+  resetMatch(4, 2);
+  G.boons = ["ASH VEIL"];
   G.player.life = 19; G.player.score = 41; G.player.streak = 1; G.player.roundsWon = 2;
   G.rival.life = 16; G.rival.score = 38; G.rival.streak = 0; G.rival.roundsWon = 1;
+  G.stations = [ { control: -1, you: 1, him: 2 }, { control: 1, you: 2, him: 1 }, { control: 0, you: 1, him: 1 } ];
   G.eruption = 2; G.intent = "COUNTER";
-  G.player.hand = [card("EMBER", 9), card("ASH", 11), card("BASALT", 7), card("EMBER", 5), card("ASH", 6)];
+  G.history = [card("ASH", 6), card("EMBER", 8)]; // last: EMBER 8 -> pair/run/pact previews live
+  G.player.hand = [card("EMBER", 9), card("ASH", 11), card("BASALT", 7), card("EMBER", 8), card("ASH", 6)];
   G.rival.hand = [card("BASALT", 10), card("EMBER", 8), card("ASH", 9), card("BASALT", 4), card("EMBER", 11)];
   G.moment = "ROUND 4 — BOTH HANDS OPEN";
-  G.momentSub = "Eruption 2/3 · your chain is armed · he counters your strongest suit";
-  G.log = ["R3 · EMBER 8 melts BASALT 6 — you took the round", "Magma Chain armed: win again for +7"];
-  G.scene = "duel"; G.phase = "choose";
+  G.momentSub = "Eruption 2/3 · BELLOWS held · he telegraphs BASALT — punish it";
+  G.log = ["R3 · Flare Dancer EMBER 8 melts BASALT 6", "BELLOWS claimed · EMBER +2 while held"];
+  G.scene = "duel"; G.phase = "choose"; G.frozen = false;
 }
 
 function comboState() {
   crisisState();
-  G.played = { p: card("EMBER", 9), r: card("BASALT", 10), pPow: 13, rPow: 10, winner: "player", chain: true, erupted: false, dmg: 4 };
+  G.played = { p: card("EMBER", 9), r: card("BASALT", 10), pPow: 15, rPow: 12, winner: "player",
+    chain: true, combo: { name: "RUN", bonus: 9 }, erupted: false, dmg: 6, kw: "BURN +2" };
   G.player.hand.splice(0, 1); G.rival.hand.splice(0, 1);
-  G.player.score = 61; G.rival.life = 8; G.player.life = 15; G.player.streak = 2; G.chains = 1; G.eruption = 3; G.eruptions = 1; G.flash = 0.30;
+  G.history.push(card("EMBER", 9));
+  G.stations[1] = { control: 1, you: 3, him: 1 };
+  G.player.score = 72; G.rival.life = 10; G.player.streak = 2; G.chains = 1; G.combos = 1;
+  G.eruption = 3;
   G.phase = "reveal"; G.revealT = 0.55; G.frozen = true;
-  G.moment = "MAGMA CHAIN +7";
-  G.momentSub = "EMBER 9 melts BASALT 10 — second win in a row, caldera erupting";
+  G.moment = "RUN +9 \u00b7 CHAIN +7";
+  G.momentSub = "Inferno Ram EMBER 9 (15) melts Mountain Smith BASALT 10 (12) \u2014 eruption 3/3, your call next";
 }
 
 function receiptState() {
   crisisState();
-  G.scene = "receipt";
-  G.player.life = 11; G.rival.life = 0; G.player.score = 96; G.rival.score = 71;
-  G.player.roundsWon = 6; G.rival.roundsWon = 3; G.chains = 2; G.eruptions = 1; G.round = 9;
+  G.scene = "receipt"; G.round = 9;
+  G.player.life = 11; G.rival.life = 0; G.player.score = 118; G.rival.score = 79;
+  G.player.roundsWon = 6; G.rival.roundsWon = 3; G.chains = 2; G.eruptions = 1; G.combos = 4;
+  G.stations = [ { control: 1, you: 3, him: 2 }, { control: 1, you: 3, him: 1 }, { control: 0, you: 2, him: 2 } ];
   G.result = { win: true, title: "PACT KEPT — CALDERA CLAIMED", sub: "The Smith kneels. The forge, and its eleven embers, are yours." };
   G.frozen = true;
 }
 
-// ---------- duel logic ----------
-function power(c, foe) { return c.value + (BEATS[c.suit] === foe.suit ? 4 : 0); }
+// ---------- systems ----------
+function stationOf(suit) { return G.stations[STATIONS.findIndex((s) => s.suit === suit)]; }
+// The suit the rival's telegraphed intent points at. +4 badge pays ONLY vs this.
+function telegraphSuit() {
+  const hand = G.rival.hand;
+  if (!hand.length) return "BASALT";
+  if (G.intent === "AGGRESSIVE") return hand.reduce((a, b) => (b.value > a.value ? b : a)).suit;
+  if (G.intent === "GUARD") return hand.reduce((a, b) => (b.value < a.value ? b : a)).suit;
+  const strongest = G.player.hand.reduce((a, b) => (b.value > a.value ? b : a), G.player.hand[0]);
+  return strongest ? SUITS.find((s) => BEATS[s] === strongest.suit) : "BASALT";
+}
+function previewPower(c, foeSuit, mine) {
+  let p = c.value;
+  if (BEATS[c.suit] === foeSuit) p += 4;
+  const st = stationOf(c.suit);
+  if (mine && st.control === 1) p += 2;
+  if (!mine && st.control === -1) p += 2;
+  return p;
+}
+// Named combo a card would complete, previewed before you play it.
+function previewCombo(c) {
+  const h = G.history, last = h[h.length - 1], prev = h[h.length - 2];
+  const opts = [];
+  if (last && prev && last.suit !== prev.suit && c.suit !== last.suit && c.suit !== prev.suit)
+    opts.push({ name: "FORGE PACT", bonus: 12 });
+  if (last && prev && last.suit === c.suit && prev.suit === c.suit) opts.push({ name: "TRIO", bonus: 9 });
+  if (last && Math.abs(c.value - last.value) === 1) opts.push({ name: "RUN", bonus: 6 });
+  if (last && c.value === last.value) opts.push({ name: "PAIR", bonus: 5 });
+  if (!opts.length) return null;
+  const best = opts.sort((a, b) => b.bonus - a.bonus)[0];
+  return { name: best.name, bonus: best.bonus + (hasBoon("ASH VEIL") ? 3 : 0) };
+}
 
 function rivalPick() {
-  const hand = G.rival.hand;
-  if (G.intent === "AGGRESSIVE") return hand.reduce((a, b) => (b.value > a.value ? b : a));
+  const hand = G.rival.hand, tele = telegraphSuit();
+  const ofSuit = hand.filter((c) => c.suit === tele);
   if (G.intent === "GUARD") return hand.reduce((a, b) => (b.value < a.value ? b : a));
-  // COUNTER: play the suit that beats your strongest card, biggest of that suit
-  const strongest = G.player.hand.reduce((a, b) => (b.value > a.value ? b : a));
-  const counterSuit = SUITS.find((s) => BEATS[s] === strongest.suit);
-  const options = hand.filter((c) => c.suit === counterSuit);
-  if (options.length) return options.reduce((a, b) => (b.value > a.value ? b : a));
+  if (ofSuit.length) return ofSuit.reduce((a, b) => (b.value > a.value ? b : a));
   return hand.reduce((a, b) => (b.value > a.value ? b : a));
 }
 
@@ -137,59 +186,94 @@ function playCard(index) {
   const p = G.player.hand.splice(index, 1)[0];
   const rCard = rivalPick();
   G.rival.hand.splice(G.rival.hand.indexOf(rCard), 1);
-  const pPow = power(p, rCard), rPow = power(rCard, p);
+  const pPow = previewPower(p, rCard.suit, true);
+  const rPow = previewPower(rCard, p.suit, false);
   let winner = "tie";
   if (pPow > rPow) winner = "player"; else if (rPow > pPow) winner = "rival";
   const margin = Math.abs(pPow - rPow);
-  const dmg = winner === "tie" ? 0 : 3 + Math.floor(margin / 2);
-  let chain = false, erupted = false;
+  let dmg = winner === "tie" ? 0 : 3 + Math.floor(margin / 2);
+  let chain = false, kw = "";
+  const combo = previewCombo(p);
+  if (combo) { G.player.score += combo.bonus; G.combos++; }
+  G.history.push(p); G.rivalHistory.push(rCard);
 
   if (winner === "player") {
     G.player.streak++; G.rival.streak = 0; G.player.roundsWon++;
-    G.player.score += pPow; G.rival.life -= dmg;
+    G.player.score += pPow;
+    if (p.keyword === "BURN") { dmg += 2; kw = "BURN +2"; }
+    G.rival.life -= dmg;
+    const st = stationOf(p.suit); st.you++; st.control = 1;
     if (G.player.streak >= 2) { chain = true; G.player.score += 7; G.chains++; }
   } else if (winner === "rival") {
     G.rival.streak++; G.player.streak = 0; G.rival.roundsWon++;
-    G.rival.score += rPow; G.player.life -= dmg;
+    G.rival.score += rPow;
+    if (p.keyword === "GUARD") { dmg = Math.max(1, dmg - 3); kw = "GUARD -3"; }
+    if (hasBoon("BASALT SKIN")) dmg = Math.max(1, dmg - 1);
+    G.player.life -= dmg;
+    const st = stationOf(rCard.suit); st.him++; st.control = -1;
     if (G.rival.streak >= 2) { chain = true; G.rival.score += 7; }
   } else {
     G.player.score += p.value; G.rival.score += rCard.value;
     G.player.streak = 0; G.rival.streak = 0;
   }
-  // forge pressure: ties and suit-advantage wins feed the caldera
+  if (winner !== "player" && p.keyword === "VEIL") {
+    const steal = Math.min(3, G.rival.score);
+    G.rival.score -= steal; G.player.score += steal; kw = "VEIL steals " + steal;
+  }
   const suitWin = (winner === "player" && BEATS[p.suit] === rCard.suit) ||
                   (winner === "rival" && BEATS[rCard.suit] === p.suit);
   if (winner === "tie" || suitWin) G.eruption++;
-  if (G.eruption >= 3) {
-    erupted = true; G.eruptions++; G.eruption = 0;
-    G.player.life -= 4; G.rival.life -= 4; G.shake = 14; G.flash = 0.7;
-  }
   G.player.life = Math.max(0, G.player.life); G.rival.life = Math.max(0, G.rival.life);
-  G.played = { p, r: rCard, pPow, rPow, winner, chain, erupted, dmg };
+  G.played = { p, r: rCard, pPow, rPow, winner, chain, combo, dmg, kw, erupted: false };
   G.phase = "reveal"; G.revealT = 0; G.hover = -1;
-  if (chain) { G.moment = "MAGMA CHAIN +7"; G.shake = Math.max(G.shake, 8); }
-  else if (erupted) G.moment = "THE CALDERA ERUPTS!";
+  if (combo && chain) G.moment = combo.name + " +" + combo.bonus + " · CHAIN +7";
+  else if (combo) G.moment = combo.name + " +" + combo.bonus + "!";
+  else if (chain) G.moment = "MAGMA CHAIN +7";
   else if (winner === "player") G.moment = "YOU TAKE ROUND " + G.round;
-  else if (winner === "rival") G.moment = "THE SMITH TAKES ROUND " + G.round;
+  else if (winner === "rival") G.moment = RIVALS[G.node].name + " TAKES ROUND " + G.round;
   else G.moment = "DEAD HEAT — PRESSURE RISES";
-  G.momentSub = p.suit + " " + p.value + " (" + pPow + ")  vs  " + rCard.suit + " " + rCard.value + " (" + rPow + ")" +
-    (dmg ? "  ·  " + dmg + " burn damage" : "") + (erupted ? "  ·  eruption burns both for 4" : "");
-  G.log.unshift("R" + G.round + " · " + p.suit + " " + p.value + " vs " + rCard.suit + " " + rCard.value +
-    " → " + (winner === "tie" ? "tie" : winner === "player" ? "you +" + pPow : "Smith +" + rPow) + (chain ? " · CHAIN +7" : ""));
+  G.momentSub = p.name + " " + p.suit + " " + p.value + " (" + pPow + ")  vs  " +
+    rCard.name + " " + rCard.suit + " " + rCard.value + " (" + rPow + ")" +
+    (dmg ? "  ·  " + dmg + " burn" : "") + (kw ? "  ·  " + kw : "");
+  G.log.unshift("R" + G.round + " · " + p.name + " vs " + rCard.name + " → " +
+    (winner === "tie" ? "tie" : winner === "player" ? "you +" + pPow : "him +" + rPow) +
+    (combo ? " · " + combo.name : ""));
   G.log = G.log.slice(0, 4);
+  if (chain || combo) G.shake = Math.max(G.shake, 7);
+}
+
+// Eruption choice: vent it safely, or let it blow on both.
+function resolveVent(blow) {
+  if (G.phase !== "vent") return;
+  G.eruption = 0; G.eruptions++;
+  if (blow) {
+    G.player.life = Math.max(0, G.player.life - 4);
+    G.rival.life = Math.max(0, G.rival.life - 4);
+    if (G.played && G.played.winner === "player") G.player.score += 7;
+    if (G.played && G.played.winner === "rival") G.rival.score += 7;
+    G.shake = 14; G.flash = 0.7;
+    G.moment = "THE CALDERA BLOWS!"; G.momentSub = "Both burn 4 · round winner banks +7";
+    G.log.unshift("Eruption blows — both burn 4");
+  } else {
+    const cost = Math.min(5, G.player.score);
+    G.player.score -= cost;
+    G.player.life = Math.min(G.player.maxLife, G.player.life + 2);
+    G.moment = "VENTED — STEAM, NOT FIRE"; G.momentSub = "Paid " + cost + " score · healed 2 · nobody burns";
+    G.log.unshift("You vent the caldera for " + cost + " score");
+  }
+  G.log = G.log.slice(0, 4);
+  G.phase = "reveal"; G.revealT = 1.2;
 }
 
 function nextRound() {
+  if (G.eruption >= 3 && G.phase === "reveal") { G.phase = "vent"; return; }
   if (G.played) { G.discard.push(G.played.p, G.played.r); G.played = null; }
-  const dead = G.player.life <= 0 || G.rival.life <= 0;
-  if (dead || G.round >= MAX_ROUND) return finishMatch();
+  if (G.player.life <= 0 || G.rival.life <= 0 || G.round >= MAX_ROUND) return finishMatch();
   G.round++; G.phase = "choose";
   G.intent = INTENTS[(G.round - 1) % 3];
   draw(G.player.hand); draw(G.rival.hand);
   G.moment = "ROUND " + G.round + " — BOTH HANDS OPEN";
-  G.momentSub = G.player.streak === 1 ? "Win again to ignite the Magma Chain +7"
-    : G.eruption === 2 ? "Eruption meter 2/3 — one spark sets it off"
-    : "Intent: " + G.intent + " · Ember > Basalt > Ash > Ember";
+  G.momentSub = "Telegraph: " + telegraphSuit() + " · +4 badge only vs that suit";
 }
 
 function finishMatch() {
@@ -197,52 +281,19 @@ function finishMatch() {
     : G.player.life <= 0 ? false
     : G.player.score !== G.rival.score ? G.player.score > G.rival.score
     : G.player.life >= G.rival.life;
-  G.scene = "receipt";
   G.result = win
-    ? { win: true, title: "PACT KEPT — CALDERA CLAIMED", sub: "The Smith kneels. The forge, and its eleven embers, are yours." }
-    : { win: false, title: "PACT BROKEN — ASHES REMAIN", sub: "The Smith keeps his caldera. Stoke the embers and duel again." };
-  if (win) G.campaignNode = Math.min(3, G.campaignNode + 1);
+    ? { win: true, title: G.node === 2 ? "PACT KEPT — CALDERA CLAIMED" : RIVALS[G.node].place + " TAKEN",
+        sub: G.node === 2 ? "The Smith kneels. The forge, and its eleven embers, are yours."
+                          : "The road climbs on. Draft a boon before the next rival." }
+    : { win: false, title: "PACT BROKEN — ASHES REMAIN", sub: "The forge keeps its embers. Stoke them and duel again." };
+  G.scene = win && G.node < 2 ? "boon" : "receipt";
 }
 
-// ---------- input ----------
-const buttons = []; // {x,y,w,h,label,action,primary} rebuilt each frame
-function toGame(e) {
-  const r = canvas.getBoundingClientRect();
-  return { x: (e.clientX - r.left) * W / r.width, y: (e.clientY - r.top) * H / r.height };
+function pickBoon(i) {
+  if (!G.boons.includes(BOONS[i].name)) G.boons.push(BOONS[i].name);
+  resetMatch(1, G.node + 1);
+  G.scene = "duel"; G.frozen = false;
 }
-const playerCardRect = (i) => ({ x: 285 + i * 142, y: 446, w: 132, h: 184 });
-const rivalCardRect = (i) => ({ x: 350 + i * 120, y: 84, w: 110, h: 132 });
-
-canvas.addEventListener("pointermove", (e) => {
-  const m = toGame(e); G.hover = -1;
-  if (G.scene === "duel" && G.phase === "choose")
-    for (let i = 0; i < G.player.hand.length; i++) {
-      const r = playerCardRect(i);
-      if (m.x >= r.x && m.x <= r.x + r.w && m.y >= r.y && m.y <= r.y + r.h) G.hover = i;
-    }
-});
-canvas.addEventListener("pointerdown", (e) => {
-  const m = toGame(e);
-  for (const b of buttons)
-    if (m.x >= b.x && m.x <= b.x + b.w && m.y >= b.y && m.y <= b.y + b.h) { b.action(); return; }
-  if (G.scene === "duel" && G.phase === "choose")
-    for (let i = 0; i < G.player.hand.length; i++) {
-      const r = playerCardRect(i);
-      if (m.x >= r.x && m.x <= r.x + r.w && m.y >= r.y && m.y <= r.y + r.h) { playCard(i); return; }
-    }
-  else if (G.scene === "duel" && G.phase === "reveal" && !G.frozen) nextRound();
-});
-
-// keyboard play: 1-5 strike with that card, Enter/Space continue, T title, R restart
-window.addEventListener("keydown", (e) => {
-  if (G.scene === "duel" && G.phase === "choose" && e.key >= "1" && e.key <= "5") playCard(Number(e.key) - 1);
-  else if (G.scene === "duel" && G.phase === "reveal" && (e.key === "Enter" || e.key === " ") && !G.frozen) nextRound();
-  else if (e.key === "t" || e.key === "T") { G.scene = "title"; G.frozen = false; }
-  else if (e.key === "r" || e.key === "R") { resetMatch(1); G.scene = "duel"; G.frozen = false; }
-  else if (G.scene === "title" && (e.key === "Enter" || e.key === " ")) { resetMatch(1); G.scene = "duel"; G.frozen = false; }
-  else if (G.scene === "receipt" && (e.key === "Enter" || e.key === " ")) { resetMatch(1); G.scene = "duel"; G.frozen = false; }
-});
-
 // ---------- painted-2D helpers ----------
 function rr(x, y, w, h, r) {
   ctx.beginPath();
@@ -397,44 +448,6 @@ function suitIcon(suit, cx, cy, s) {
   ctx.restore();
 }
 
-function drawCard(c, x, y, w, h, opts) {
-  opts = opts || {};
-  const lift = opts.lift || 0; y -= lift;
-  ctx.save();
-  if (opts.tilt) { ctx.translate(x + w / 2, y + h / 2); ctx.rotate(opts.tilt); ctx.translate(-w / 2, -h / 2); x = 0; y = 0; }
-  ctx.shadowColor = "rgba(0,0,0,.65)"; ctx.shadowBlur = 16; ctx.shadowOffsetY = 7;
-  const body = ctx.createLinearGradient(x, y, x, y + h);
-  body.addColorStop(0, opts.faceDown ? "#2a1408" : "#fff6e3");
-  body.addColorStop(0.55, opts.faceDown ? "#1c0d05" : "#ffe9c4");
-  body.addColorStop(1, opts.faceDown ? "#120702" : "#f7cf96");
-  rr(x, y, w, h, 13); ctx.fillStyle = body; ctx.fill();
-  ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
-  ctx.lineWidth = opts.highlight ? 5 : 3;
-  ctx.strokeStyle = opts.highlight ? "#ffd23e" : SUIT_COLOR[c.suit]; ctx.stroke();
-  rr(x + 6, y + 6, w - 12, h - 12, 9);
-  ctx.lineWidth = 1.4; ctx.strokeStyle = SUIT_DARK[c.suit] + "88"; ctx.stroke();
-  // suit band across the top
-  ctx.save(); rr(x, y, w, h, 13); ctx.clip();
-  const band = ctx.createLinearGradient(x, y, x + w, y);
-  band.addColorStop(0, SUIT_DARK[c.suit]); band.addColorStop(0.5, SUIT_COLOR[c.suit]); band.addColorStop(1, SUIT_DARK[c.suit]);
-  ctx.fillStyle = band; ctx.fillRect(x, y, w, h * 0.20);
-  ctx.fillStyle = "rgba(255,255,255,.20)"; ctx.fillRect(x, y, w, h * 0.07);
-  ctx.restore();
-  text(c.suit, x + w / 2, y + h * 0.105, Math.max(14, w * 0.145), "#ffffff", "center", 900, 1);
-  suitIcon(c.suit, x + w / 2, y + h * 0.47, w / 108);
-  // huge value, readable at thumbnail size
-  ctx.font = "900 " + Math.floor(w * 0.40) + "px 'Trebuchet MS', Verdana, sans-serif";
-  ctx.textAlign = "center"; ctx.textBaseline = "middle";
-  ctx.fillStyle = SUIT_DARK[c.suit]; ctx.fillText(String(c.value), x + w / 2 + 2, y + h * 0.80 + 2);
-  ctx.fillStyle = c.suit === "ASH" ? "#2e3a52" : "#b63c00";
-  ctx.fillText(String(c.value), x + w / 2, y + h * 0.80);
-  // corner pips
-  text(String(c.value), x + w * 0.15, y + h * 0.30, Math.max(13, w * 0.15), SUIT_DARK[c.suit]);
-  text(String(c.value), x + w * 0.85, y + h * 0.93, Math.max(13, w * 0.15), SUIT_DARK[c.suit]);
-  if (opts.dim) { rr(x, y, w, h, 13); ctx.fillStyle = "rgba(10,4,2,.45)"; ctx.fill(); }
-  ctx.restore();
-}
-
 function drawSmithPortrait(cx, cy, s) {
   // the Caldera Smith: ash beard, brass goggles, basalt hood — painted shapes
   ctx.save(); ctx.translate(cx, cy); ctx.scale(s, s);
@@ -486,238 +499,360 @@ function drawButton(x, y, w, h, label, action, primary, size) {
   text(label, x + w / 2, y + h / 2 + 1, size || 21, primary ? "#2b0f02" : "#ffd9a8", "center", 900, 1);
 }
 
-function lifeBar(x, y, w, life, color) {
+
+// ---------- input ----------
+const buttons = [];
+function toGame(e) {
+  const r = canvas.getBoundingClientRect();
+  return { x: (e.clientX - r.left) * W / r.width, y: (e.clientY - r.top) * H / r.height };
+}
+const playerCardRect = (i) => ({ x: 296 + i * 138, y: 462, w: 128, h: 168 });
+const rivalCardRect = (i) => ({ x: 372 + i * 112, y: 80, w: 102, h: 124 });
+
+canvas.addEventListener("pointermove", (e) => {
+  const m = toGame(e); G.hover = -1;
+  if (G.scene === "duel" && G.phase === "choose")
+    for (let i = 0; i < G.player.hand.length; i++) {
+      const r = playerCardRect(i);
+      if (m.x >= r.x && m.x <= r.x + r.w && m.y >= r.y && m.y <= r.y + r.h) G.hover = i;
+    }
+});
+canvas.addEventListener("pointerdown", (e) => {
+  const m = toGame(e);
+  for (const b of buttons)
+    if (m.x >= b.x && m.x <= b.x + b.w && m.y >= b.y && m.y <= b.y + b.h) { b.action(); return; }
+  if (G.scene === "duel" && G.phase === "choose")
+    for (let i = 0; i < G.player.hand.length; i++) {
+      const r = playerCardRect(i);
+      if (m.x >= r.x && m.x <= r.x + r.w && m.y >= r.y && m.y <= r.y + r.h) { playCard(i); return; }
+    }
+  else if (G.scene === "duel" && G.phase === "reveal" && !G.frozen) nextRound();
+});
+window.addEventListener("keydown", (e) => {
+  if (G.scene === "duel" && G.phase === "choose" && e.key >= "1" && e.key <= "5") playCard(Number(e.key) - 1);
+  else if (G.scene === "duel" && G.phase === "vent" && (e.key === "v" || e.key === "V")) resolveVent(false);
+  else if (G.scene === "duel" && G.phase === "vent" && (e.key === "b" || e.key === "B")) resolveVent(true);
+  else if (G.scene === "duel" && G.phase === "reveal" && (e.key === "Enter" || e.key === " ") && !G.frozen) nextRound();
+  else if (G.scene === "boon" && e.key >= "1" && e.key <= "3") pickBoon(Number(e.key) - 1);
+  else if (e.key === "t" || e.key === "T") { G.scene = "title"; G.frozen = false; }
+  else if (e.key === "r" || e.key === "R") { resetMatch(1, G.node); G.scene = "duel"; G.frozen = false; }
+  else if ((G.scene === "title" || G.scene === "receipt") && (e.key === "Enter" || e.key === " ")) {
+    resetMatch(1, G.scene === "receipt" && G.result && G.result.win ? G.node : G.node); G.scene = "duel"; G.frozen = false;
+  }
+});
+
+function lifeBar(x, y, w, life, maxLife, color) {
   rr(x, y, w, 17, 8); ctx.fillStyle = "rgba(0,0,0,.65)"; ctx.fill();
-  const frac = Math.max(0, life / MAX_LIFE);
+  const frac = Math.max(0, life / maxLife);
   if (frac > 0) {
     const g = ctx.createLinearGradient(x, y, x + w, y);
     g.addColorStop(0, "#d63c00"); g.addColorStop(0.6, color); g.addColorStop(1, "#ffd23e");
     rr(x + 2, y + 2, (w - 4) * frac, 13, 6); ctx.fillStyle = g; ctx.fill();
   }
   ctx.lineWidth = 1.6; ctx.strokeStyle = "rgba(255,200,140,.65)"; rr(x, y, w, 17, 8); ctx.stroke();
-  text("LIFE " + life + " / " + MAX_LIFE, x + w / 2, y + 9, 14, "#ffffff", "center", 900, 1);
+  text("LIFE " + life + " / " + maxLife, x + w / 2, y + 9, 14, "#ffffff", "center", 900, 1);
+}
+
+// Named card with keyword strip — name and keyword readable on the card face.
+function drawCard(c, x, y, w, h, opts) {
+  opts = opts || {};
+  y -= opts.lift || 0;
+  ctx.save();
+  if (opts.tilt) { ctx.translate(x + w / 2, y + h / 2); ctx.rotate(opts.tilt); ctx.translate(-w / 2, -h / 2); x = 0; y = 0; }
+  ctx.shadowColor = "rgba(0,0,0,.65)"; ctx.shadowBlur = 15; ctx.shadowOffsetY = 6;
+  const body = ctx.createLinearGradient(x, y, x, y + h);
+  body.addColorStop(0, "#fff6e3"); body.addColorStop(0.55, "#ffe9c4"); body.addColorStop(1, "#f7cf96");
+  rr(x, y, w, h, 12); ctx.fillStyle = body; ctx.fill();
+  ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
+  ctx.lineWidth = opts.highlight ? 5 : 3;
+  ctx.strokeStyle = opts.highlight ? "#ffd23e" : SUIT_COLOR[c.suit]; ctx.stroke();
+  ctx.save(); rr(x, y, w, h, 12); ctx.clip();
+  const band = ctx.createLinearGradient(x, y, x + w, y);
+  band.addColorStop(0, SUIT_DARK[c.suit]); band.addColorStop(0.5, SUIT_COLOR[c.suit]); band.addColorStop(1, SUIT_DARK[c.suit]);
+  ctx.fillStyle = band; ctx.fillRect(x, y, w, h * 0.17);
+  ctx.fillStyle = "rgba(255,255,255,.20)"; ctx.fillRect(x, y, w, h * 0.06);
+  // keyword strip at the foot
+  ctx.fillStyle = SUIT_DARK[c.suit]; ctx.fillRect(x, y + h * 0.865, w, h * 0.135);
+  ctx.restore();
+  text(c.suit, x + w / 2, y + h * 0.09, Math.max(13, w * 0.135), "#ffffff", "center", 900, 1);
+  text(c.name.toUpperCase(), x + w / 2, y + h * 0.235, Math.max(10.5, w * 0.088), SUIT_DARK[c.suit], "center", 900, 0);
+  suitIcon(c.suit, x + w / 2, y + h * 0.44, w / 118);
+  ctx.font = "900 " + Math.floor(w * 0.36) + "px 'Trebuchet MS', Verdana, sans-serif";
+  ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  ctx.fillStyle = SUIT_DARK[c.suit]; ctx.fillText(String(c.value), x + w / 2 + 2, y + h * 0.72 + 2);
+  ctx.fillStyle = c.suit === "ASH" ? "#2e3a52" : "#b63c00";
+  ctx.fillText(String(c.value), x + w / 2, y + h * 0.72);
+  text(c.keyword + " · " + KEYWORD_TXT[c.suit], x + w / 2, y + h * 0.935, Math.max(10, w * 0.082), "#ffe9a8", "center", 900, 0);
+  if (opts.dim) { rr(x, y, w, h, 12); ctx.fillStyle = "rgba(10,4,2,.45)"; ctx.fill(); }
+  ctx.restore();
 }
 
 // ---------- duel scene ----------
-function drawDuel(t) {
-  // --- top HUD: rival identity, intent, life, score ---
-  panel(8, 8, 1264, 68);
-  drawSmithPortrait(52, 42, 0.56);
-  text("CALDERA SMITH", 96, 30, 27, "#ffb35c", "left", 900, 1);
-  text("RIVAL OF THE FORGE PACT", 97, 56, 14, "#e8c9a0", "left", 800, 2);
-  rr(408, 18, 232, 48, 10); ctx.fillStyle = "rgba(120,30,0,.85)"; ctx.fill();
-  ctx.lineWidth = 2; ctx.strokeStyle = "#ff8a2a"; ctx.stroke();
-  text("INTENT · " + G.intent, 524, 33, 19, "#ffe9a8", "center", 900, 1);
-  text(G.intent === "COUNTER" ? "counters your strongest suit" : G.intent === "AGGRESSIVE" ? "slams his biggest card" : "holds back, plays small",
-    524, 55, 14, "#ffd9a8");
-  text("ROUND " + G.round + " / " + MAX_ROUND, 728, 30, 24, "#ffffff", "center", 900, 1);
-  text("rounds won  " + G.player.roundsWon + " — " + G.rival.roundsWon, 728, 56, 15, "#e8c9a0");
-  lifeBar(828, 16, 252, G.rival.life, "#ff7a1a");
-  text("SCORE " + G.rival.score, 1158, 30, 25, "#ffd23e", "center", 900, 1);
-  text("his burn total", 1158, 56, 14, "#e8c9a0");
+function drawStations(t) {
+  STATIONS.forEach((st, i) => {
+    const x = 296 + i * 232, y = 212, w = 224, h = 52, s = G.stations[i];
+    panel(x, y, w, h, s.control === 1 ? "rgba(90,40,4,.92)" : s.control === -1 ? "rgba(40,16,20,.92)" : "rgba(24,10,6,.88)");
+    suitIcon(st.suit, x + 28, y + 26, 0.52);
+    text(st.name, x + 54, y + 17, 19, SUIT_COLOR[st.suit], "left", 900, 1);
+    text("+2 while held", x + 54, y + 38, 12.5, "#e8c9a0", "left", 800, 0);
+    const holder = s.control === 1 ? "YOU" : s.control === -1 ? "HIM" : "OPEN";
+    rr(x + w - 76, y + 8, 66, 22, 7);
+    ctx.fillStyle = s.control === 1 ? "#c23c00" : s.control === -1 ? "#5c2a3a" : "rgba(0,0,0,.6)"; ctx.fill();
+    ctx.lineWidth = 1.4; ctx.strokeStyle = "#ffd23e"; ctx.stroke();
+    text(holder, x + w - 43, y + 20, 13.5, "#ffffff", "center", 900, 1);
+    text(s.you + " — " + s.him, x + w - 43, y + 42, 14, "#ffe2b8", "center", 900, 0);
+  });
+}
 
-  // --- left rail: eruption meter + suit triangle ---
-  panel(8, 84, 188, 362);
-  text("ERUPTION", 102, 108, 21, "#ffb35c", "center", 900, 2);
-  text("METER " + G.eruption + " / 3", 102, 134, 20, "#ffffff", "center", 900, 1);
+function drawDuel(t) {
+  const rival = RIVALS[G.node], tele = telegraphSuit();
+  // top HUD
+  panel(8, 8, 1264, 64);
+  drawSmithPortrait(50, 40, 0.54);
+  text(rival.name, 92, 28, 26, "#ffb35c", "left", 900, 1);
+  text(rival.place + " · RIVAL " + (G.node + 1) + " / 3", 93, 54, 13.5, "#e8c9a0", "left", 800, 2);
+  rr(392, 14, 300, 52, 10); ctx.fillStyle = "rgba(120,30,0,.88)"; ctx.fill();
+  ctx.lineWidth = 2; ctx.strokeStyle = "#ff8a2a"; ctx.stroke();
+  suitIcon(tele, 424, 40, 0.55);
+  text("TELEGRAPH · " + G.intent, 458, 30, 18, "#ffe9a8", "left", 900, 0);
+  text("leads " + tele + " · +4 only vs " + tele, 458, 53, 13.5, "#ffd9a8", "left", 800, 0);
+  text("ROUND " + G.round + " / " + MAX_ROUND, 792, 28, 23, "#ffffff", "center", 900, 1);
+  text("rounds won  " + G.player.roundsWon + " — " + G.rival.roundsWon, 792, 54, 14.5, "#e8c9a0");
+  lifeBar(884, 14, 238, G.rival.life, G.rival.maxLife, "#ff7a1a");
+  text("SCORE " + G.rival.score, 1196, 28, 24, "#ffd23e", "center", 900, 1);
+  text("his burn total", 1196, 54, 13.5, "#e8c9a0");
+
+  // left rail: eruption + vent choice + suit triangle
+  panel(8, 80, 196, 364);
+  text("ERUPTION", 106, 102, 20, "#ffb35c", "center", 900, 2);
+  text("METER " + G.eruption + " / 3", 106, 127, 19, "#ffffff", "center", 900, 1);
   for (let i = 0; i < 3; i++) {
-    const cy = 300 - i * 62, filled = i < G.eruption;
+    const cy = 262 - i * 56, filled = i < G.eruption;
     const pulse = filled ? 1 + Math.sin(t * 5 + i) * 0.06 : 1;
-    ctx.save(); ctx.translate(102, cy); ctx.scale(pulse, pulse);
-    ctx.beginPath(); ctx.arc(0, 0, 26, 0, 6.29);
-    const g = ctx.createRadialGradient(-7, -8, 3, 0, 0, 27);
+    ctx.save(); ctx.translate(106, cy); ctx.scale(pulse, pulse);
+    ctx.beginPath(); ctx.arc(0, 0, 23, 0, 6.29);
+    const g = ctx.createRadialGradient(-6, -7, 3, 0, 0, 24);
     if (filled) { g.addColorStop(0, "#fff3c4"); g.addColorStop(0.5, "#ff8a1e"); g.addColorStop(1, "#c23c00"); }
     else { g.addColorStop(0, "#4a3423"); g.addColorStop(1, "#1d0f06"); }
     ctx.fillStyle = g; ctx.fill();
     ctx.lineWidth = 3; ctx.strokeStyle = filled ? "#ffd23e" : "rgba(255,170,90,.45)"; ctx.stroke();
     ctx.restore();
   }
-  text("at 3/3 both burn 4", 102, 348, 14.5, "#e8c9a0");
+  text("at 3/3 YOU choose:", 106, 300, 14.5, "#ffe2b8", "center", 800, 0);
+  text("VENT -5 score, heal 2", 106, 322, 14, "#9fe8c9", "center", 800, 0);
+  text("or BLOW: both burn 4", 106, 343, 14, "#ff9a6a", "center", 800, 0);
   ctx.strokeStyle = "rgba(255,170,90,.4)"; ctx.lineWidth = 1.4;
-  ctx.beginPath(); ctx.moveTo(24, 366); ctx.lineTo(180, 366); ctx.stroke();
-  text("EMBER > BASALT", 102, 388, 16.5, "#ff9a4a", "center", 900, 0);
-  text("BASALT > ASH", 102, 410, 16.5, "#e8b23a", "center", 900, 0);
-  text("ASH > EMBER", 102, 432, 16.5, "#cfd8e6", "center", 900, 0);
+  ctx.beginPath(); ctx.moveTo(24, 362); ctx.lineTo(188, 362); ctx.stroke();
+  text("EMBER > BASALT", 106, 384, 16, "#ff9a4a", "center", 900, 0);
+  text("BASALT > ASH", 106, 406, 16, "#e8b23a", "center", 900, 0);
+  text("ASH > EMBER", 106, 428, 16, "#cfd8e6", "center", 900, 0);
 
-  // --- right rail: chain, deck, log ---
-  panel(1084, 84, 188, 362);
-  text("MAGMA CHAIN", 1178, 108, 20, "#ffb35c", "center", 900, 1);
-  text(G.player.streak >= 1 ? "+7 ARMED" : "WIN x2 = +7", 1178, 138, 24,
-    G.player.streak >= 1 ? "#ffd23e" : "#e8c9a0", "center", 900, 1);
-  text("your streak " + G.player.streak + " · his " + G.rival.streak, 1178, 164, 14.5, "#e8c9a0");
-  suitIcon("EMBER", 1178, 206, 0.72);
-  text("DECK " + G.deck.length + " · DISCARD " + G.discard.length, 1178, 252, 15, "#ffffff", "center", 800, 0);
-  text("11 cards per suit", 1178, 274, 14, "#e8c9a0");
+  // right rail: combo tracker + chain + log
+  panel(1076, 80, 196, 364);
+  text("COMBO TRACK", 1174, 102, 18, "#ffb35c", "center", 900, 1);
+  const last = G.history[G.history.length - 1], prev = G.history[G.history.length - 2];
+  text("last played:", 1174, 128, 13.5, "#e8c9a0");
+  if (prev) text(prev.suit + " " + prev.value, 1174, 150, 16, SUIT_COLOR[prev.suit], "center", 900, 0);
+  if (last) text(last.suit + " " + last.value, 1174, 174, 18, SUIT_COLOR[last.suit], "center", 900, 0);
+  text("PAIR +5 · RUN +6", 1174, 202, 14.5, "#ffe2b8", "center", 800, 0);
+  text("TRIO +9 · PACT +12", 1174, 224, 14.5, "#ffe2b8", "center", 800, 0);
+  if (hasBoon("ASH VEIL")) text("ASH VEIL: combos +3", 1174, 246, 13.5, "#9fe8c9", "center", 800, 0);
   ctx.strokeStyle = "rgba(255,170,90,.4)"; ctx.lineWidth = 1.4;
-  ctx.beginPath(); ctx.moveTo(1100, 292); ctx.lineTo(1256, 292); ctx.stroke();
-  text("FORGE LOG", 1178, 312, 15, "#ffb35c", "center", 900, 2);
-  G.log.slice(0, 3).forEach((line, i) => {
+  ctx.beginPath(); ctx.moveTo(1092, 262); ctx.lineTo(1256, 262); ctx.stroke();
+  text("MAGMA CHAIN", 1174, 284, 18, "#ffb35c", "center", 900, 1);
+  text(G.player.streak >= 1 ? "+7 ARMED" : "WIN x2 = +7", 1174, 312, 22,
+    G.player.streak >= 1 ? "#ffd23e" : "#e8c9a0", "center", 900, 1);
+  text("streak you " + G.player.streak + " · him " + G.rival.streak, 1174, 338, 14, "#e8c9a0");
+  text("DECK " + G.deck.length + " · DISCARD " + G.discard.length, 1174, 366, 14, "#ffffff", "center", 800, 0);
+  G.log.slice(0, 2).forEach((line, i) => {
     const words = line.split(" "); let row = "", rows = [];
-    for (const w of words) { if ((row + " " + w).length > 21) { rows.push(row); row = w; } else row = row ? row + " " + w : w; }
+    for (const w of words) { if ((row + " " + w).length > 23) { rows.push(row); row = w; } else row = row ? row + " " + w : w; }
     rows.push(row);
-    rows.slice(0, 2).forEach((r, k) => text(r, 1178, 336 + i * 40 + k * 17, 13.5, "#f3ddba"));
+    rows.slice(0, 2).forEach((r, k) => text(r, 1174, 392 + i * 34 + k * 16, 12.5, "#f3ddba"));
   });
 
-  // --- rival hand (open) ---
+  // rival hand open
   G.rival.hand.forEach((c, i) => {
     const r = rivalCardRect(i);
-    drawCard(c, r.x, r.y + 14, r.w, r.h, { tilt: (i - 2) * 0.022, dim: G.phase === "reveal" });
+    drawCard(c, r.x, r.y, r.w, r.h, { tilt: (i - 2) * 0.02, dim: G.phase !== "choose" });
   });
+  drawStations(t);
 
-  // --- center moment ---
-  const big = G.phase === "reveal";
-  text(G.moment, 640, 252, big ? 44 : 36, big && G.played && G.played.chain ? "#ffd23e" : "#ffffff", "center", 900, 1);
-  text(G.momentSub, 640, 282, 17, "#ffe2b8", "center", 800, 0);
-  if (G.phase === "reveal" && G.played) {
+  // moment + duel slots / reveal / vent choice
+  const big = G.phase !== "choose";
+  text(G.moment, 640, 288, big ? 38 : 32, G.played && (G.played.combo || G.played.chain) && big ? "#ffd23e" : "#ffffff", "center", 900, 1);
+  text(G.momentSub, 640, 316, 16, "#ffe2b8", "center", 800, 0);
+  if (G.phase === "vent") {
+    text("ERUPTION 3/3 — YOUR CALL, EMBERWRIGHT", 640, 352, 24, "#ff9a6a", "center", 900, 1);
+    drawButton(392, 376, 228, 56, "VENT · -5, HEAL 2", () => resolveVent(false), false, 19);
+    drawButton(660, 376, 228, 56, "LET IT BLOW · -4 BOTH", () => resolveVent(true), true, 19);
+  } else if (G.phase === "reveal" && G.played) {
     const p = G.played, k = Math.min(1, G.revealT / 0.45), ease = 1 - Math.pow(1 - k, 3);
-    drawCard(p.r, 452, 302 - (1 - ease) * 60, 104, 126, { highlight: p.winner === "rival" });
-    drawCard(p.p, 724, 302 + (1 - ease) * 60, 104, 126, { highlight: p.winner === "player" });
-    text("VS", 640, 356, 40, "#ffd23e", "center", 900, 0);
-    rr(446, 400, 116, 34, 9); ctx.fillStyle = p.winner === "rival" ? "#c23c00" : "rgba(0,0,0,.7)"; ctx.fill();
-    text("POWER " + p.rPow, 504, 418, 18, "#ffffff", "center", 900, 0);
-    rr(718, 400, 116, 34, 9); ctx.fillStyle = p.winner === "player" ? "#c23c00" : "rgba(0,0,0,.7)"; ctx.fill();
-    text("POWER " + p.pPow, 776, 418, 18, "#ffffff", "center", 900, 0);
-    if (p.chain) text("CHAIN +7", 640, 396, 20, "#ffd23e", "center", 900, 1);
-    if (!G.frozen) text("click to continue ▸", 640, 300 + 148, 15, "rgba(255,226,184,.85)");
+    drawCard(p.r, 470, 330 - (1 - ease) * 46, 96, 118, { highlight: p.winner === "rival" });
+    drawCard(p.p, 714, 330 + (1 - ease) * 46, 96, 118, { highlight: p.winner === "player" });
+    text("VS", 640, 382, 36, "#ffd23e", "center", 900, 0);
+    rr(464, 420, 108, 30, 8); ctx.fillStyle = p.winner === "rival" ? "#c23c00" : "rgba(0,0,0,.7)"; ctx.fill();
+    text("POWER " + p.rPow, 518, 436, 16.5, "#ffffff", "center", 900, 0);
+    rr(708, 420, 108, 30, 8); ctx.fillStyle = p.winner === "player" ? "#c23c00" : "rgba(0,0,0,.7)"; ctx.fill();
+    text("POWER " + p.pPow, 762, 436, 16.5, "#ffffff", "center", 900, 0);
+    if (!G.frozen) text("click to continue ▸", 640, 436, 14, "rgba(255,226,184,.9)");
   } else {
-    // empty duel slots waiting for the strike
-    for (const sx of [452, 724]) {
-      rr(sx, 302, 104, 126, 13); ctx.fillStyle = "rgba(0,0,0,.42)"; ctx.fill();
+    for (const sx of [470, 714]) {
+      rr(sx, 330, 96, 118, 12); ctx.fillStyle = "rgba(0,0,0,.42)"; ctx.fill();
       ctx.lineWidth = 2.4; ctx.setLineDash([9, 7]); ctx.strokeStyle = "rgba(255,190,110,.75)"; ctx.stroke(); ctx.setLineDash([]);
     }
-    text("HIS", 504, 352, 20, "rgba(255,217,168,.8)", "center", 900, 2);
-    text("CARD", 504, 378, 20, "rgba(255,217,168,.8)", "center", 900, 2);
-    text("YOUR", 776, 352, 20, "rgba(255,217,168,.8)", "center", 900, 2);
-    text("CARD", 776, 378, 20, "rgba(255,217,168,.8)", "center", 900, 2);
-    text("VS", 640, 365, 40, "#ffd23e", "center", 900, 0);
-    text("suit advantage = +4 power", 640, 420, 16, "#ffe2b8", "center", 800, 0);
+    text("HIS", 518, 376, 18, "rgba(255,217,168,.85)", "center", 900, 2);
+    text("CARD", 518, 400, 18, "rgba(255,217,168,.85)", "center", 900, 2);
+    text("YOUR", 762, 376, 18, "rgba(255,217,168,.85)", "center", 900, 2);
+    text("CARD", 762, 400, 18, "rgba(255,217,168,.85)", "center", 900, 2);
+    text("VS", 640, 389, 36, "#ffd23e", "center", 900, 0);
   }
 
-  // --- player hand (open, clickable) ---
+  // player hand with preview chips: power vs telegraph + combo + badge
   G.player.hand.forEach((c, i) => {
     const r = playerCardRect(i);
     const hovered = G.hover === i && G.phase === "choose";
-    drawCard(c, r.x, r.y, r.w, r.h, { lift: hovered ? 20 : 0, highlight: hovered, dim: G.phase === "reveal" });
     if (G.phase === "choose") {
-      const beats = G.rival.hand.some((rc) => BEATS[c.suit] === rc.suit);
-      if (beats) {
-        rr(r.x + 14, r.y - 15 - (hovered ? 20 : 0), r.w - 28, 24, 8);
-        ctx.fillStyle = "#c23c00"; ctx.fill();
-        ctx.lineWidth = 1.6; ctx.strokeStyle = "#ffd23e"; ctx.stroke();
-        text("BEATS SUIT +4", r.x + r.w / 2, r.y - 2 - (hovered ? 20 : 0), 12.5, "#ffffff", "center", 900, 0);
-      }
+      const pow = previewPower(c, tele, true);
+      const combo = previewCombo(c);
+      const badge = BEATS[c.suit] === tele;
+      const lift = hovered ? 16 : 0;
+      rr(r.x - 3, r.y - 34 - lift, r.w + 6, 28, 8);
+      ctx.fillStyle = combo ? "#7a4a00" : "rgba(0,0,0,.78)"; ctx.fill();
+      ctx.lineWidth = 1.8; ctx.strokeStyle = combo ? "#ffd23e" : "rgba(255,190,110,.8)"; ctx.stroke();
+      text("POW " + pow + (badge ? " (+4)" : "") + (combo ? " · " + combo.name + " +" + combo.bonus : ""),
+        r.x + r.w / 2, r.y - 19 - lift, combo ? 13.5 : 15, combo ? "#ffd23e" : "#ffffff", "center", 900, 0);
     }
+    drawCard(c, r.x, r.y, r.w, r.h, { lift: hovered ? 16 : 0, highlight: hovered, dim: G.phase !== "choose" });
   });
 
-  // --- lower side rails: how-to + ledger (no dead space) ---
-  panel(8, 454, 188, 178);
-  text("HOW TO WIN", 102, 480, 18, "#ffb35c", "center", 900, 1);
-  text("Burn him to 0 life,", 102, 508, 15, "#ffe2b8");
-  text("or out-score him", 102, 530, 15, "#ffe2b8");
-  text("after round 9.", 102, 552, 15, "#ffe2b8");
-  text("Suit win / tie feeds", 102, 584, 15, "#e8c9a0");
-  text("the eruption meter.", 102, 606, 15, "#e8c9a0");
-  panel(1084, 454, 188, 178);
-  text("DUEL LEDGER", 1178, 480, 18, "#ffb35c", "center", 900, 1);
-  text("YOU  " + G.player.score, 1178, 514, 22, "#ffd23e", "center", 900, 0);
-  text("SMITH  " + G.rival.score, 1178, 546, 22, "#ff9a6a", "center", 900, 0);
-  text(G.player.score >= G.rival.score ? "you lead the pact" : "he leads the pact", 1178, 580, 15, "#ffe2b8");
-  text("chains " + G.chains + " · eruptions " + G.eruptions, 1178, 606, 15, "#e8c9a0");
+  // lower side rails
+  panel(8, 454, 196, 178);
+  text("KEYWORDS", 106, 478, 17, "#ffb35c", "center", 900, 1);
+  text("BURN  win: +2 burn", 106, 504, 14.5, "#ff9a4a", "center", 800, 0);
+  text("GUARD lose: -3 taken", 106, 528, 14.5, "#e8b23a", "center", 800, 0);
+  text("VEIL  no win: steal 3", 106, 552, 14.5, "#cfd8e6", "center", 800, 0);
+  text("Win claims its station.", 106, 584, 14.5, "#ffe2b8");
+  text("Held station: suit +2.", 106, 606, 14.5, "#e8c9a0");
+  panel(1076, 454, 196, 178);
+  text("DUEL LEDGER", 1174, 478, 17, "#ffb35c", "center", 900, 1);
+  text("YOU  " + G.player.score, 1174, 510, 22, "#ffd23e", "center", 900, 0);
+  text("HIM  " + G.rival.score, 1174, 542, 22, "#ff9a6a", "center", 900, 0);
+  text("combos " + G.combos + " · chains " + G.chains, 1174, 576, 14.5, "#ffe2b8");
+  text(G.boons.length ? "boon: " + G.boons.join(", ") : "no boon yet", 1174, 602, 13.5, "#9fe8c9");
 
-  // --- bottom HUD: player ---
+  // bottom HUD
   panel(8, 640, 1264, 72);
-  text("YOU · EMBERWRIGHT", 26, 664, 24, "#ffb35c", "left", 900, 1);
+  text("YOU · EMBERWRIGHT", 26, 664, 23, "#ffb35c", "left", 900, 1);
   text("eleven embers, one caldera — take it", 27, 692, 14.5, "#e8c9a0", "left", 800, 0);
-  lifeBar(356, 652, 280, G.player.life, "#ff7a1a");
-  text("SCORE " + G.player.score, 726, 664, 26, "#ffd23e", "center", 900, 1);
+  lifeBar(356, 652, 280, G.player.life, G.player.maxLife, "#ff7a1a");
+  text("SCORE " + G.player.score, 726, 664, 25, "#ffd23e", "center", 900, 1);
   text("your burn total", 726, 692, 14, "#e8c9a0");
-  text(G.phase === "choose" ? "▶ CLICK A CARD (OR 1-5) TO STRIKE" : "▶ CLICK TO CONTINUE", 1004, 664, 19, "#ffffff", "center", 900, 0);
+  text(G.phase === "choose" ? "▶ CLICK A CARD (OR 1-5) TO STRIKE" : G.phase === "vent" ? "▶ VENT (V) OR BLOW (B)" : "▶ CLICK TO CONTINUE",
+    1004, 664, 18, "#ffffff", "center", 900, 0);
   drawButton(892, 678, 104, 30, "TITLE", () => { G.scene = "title"; G.frozen = false; }, false, 15);
-  drawButton(1006, 678, 104, 30, "RESTART", () => { resetMatch(1); G.scene = "duel"; G.frozen = false; }, false, 15);
-  drawButton(1120, 678, 132, 30, "CRISIS R4", () => { crisisState(); G.frozen = false; }, true, 15);
+  drawButton(1006, 678, 104, 30, "RESTART", () => { resetMatch(1, G.node); G.scene = "duel"; G.frozen = false; }, false, 15);
+  drawButton(1120, 678, 132, 30, "CRISIS R4", () => { crisisState(); }, true, 15);
 }
 
-// ---------- title / campaign scene ----------
+// ---------- title / campaign ----------
 function drawTitle(t) {
-  drawSmithPortrait(1052, 300, 2.5);
-  text("11 EMBERS, 1 CALDERA", 478, 118, 74, "#ffffff", "center", 900, 1);
-  text("F O R G E   P A C T   D U E L", 478, 172, 34, "#ffd23e", "center", 900, 2);
-  text("A card duel on a volcano forge table. Both hands open.", 478, 212, 20, "#ffe2b8");
-  text("Out-read the Caldera Smith — or burn with his mountain.", 478, 240, 20, "#ffe2b8");
-  // suit triangle chips
-  const chips = [["EMBER", "beats BASALT"], ["BASALT", "beats ASH"], ["ASH", "beats EMBER"]];
+  drawSmithPortrait(1064, 292, 2.4);
+  text("11 EMBERS, 1 CALDERA", 472, 104, 70, "#ffffff", "center", 900, 1);
+  text("F O R G E   P A C T   D U E L", 472, 156, 32, "#ffd23e", "center", 900, 2);
+  text("Named cards. Three forge stations. Combos you can read", 472, 196, 19.5, "#ffe2b8");
+  text("before you play them. Both hands open — out-read the Smith.", 472, 224, 19.5, "#ffe2b8");
+  const chips = [["EMBER", "BURN · beats BASALT"], ["BASALT", "GUARD · beats ASH"], ["ASH", "VEIL · beats EMBER"]];
   chips.forEach(([suit, sub], i) => {
-    const x = 128 + i * 240;
-    panel(x, 276, 216, 118);
-    suitIcon(suit, x + 52, 335, 0.95);
-    text(suit, x + 138, 318, 24, SUIT_COLOR[suit], "center", 900, 1);
-    text(sub, x + 138, 348, 16, "#ffe2b8");
-    text("+4 power", x + 138, 372, 15, "#e8c9a0");
+    const x = 92 + i * 256;
+    panel(x, 252, 240, 104);
+    suitIcon(suit, x + 46, 304, 0.9);
+    text(suit, x + 148, 286, 23, SUIT_COLOR[suit], "center", 900, 1);
+    text(sub, x + 148, 314, 14.5, "#ffe2b8");
+    text("+4 only vs telegraph", x + 148, 336, 13.5, "#e8c9a0");
   });
-  // campaign trail
-  text("CAMPAIGN — THE CLIMB TO THE CALDERA", 478, 438, 19, "#ffb35c", "center", 900, 2);
-  const nodes = ["ASHEN GATE", "BASALT STAIRS", "CALDERA SMITH"];
+  text("CAMPAIGN — THREE RIVALS, BOON DRAFT BETWEEN", 472, 392, 18, "#ffb35c", "center", 900, 2);
   ctx.strokeStyle = "rgba(255,170,90,.65)"; ctx.lineWidth = 4; ctx.setLineDash([12, 9]);
-  ctx.beginPath(); ctx.moveTo(208, 492); ctx.lineTo(748, 492); ctx.stroke(); ctx.setLineDash([]);
-  nodes.forEach((name, i) => {
-    const x = 208 + i * 270, done = i < G.campaignNode, current = i === G.campaignNode;
-    ctx.beginPath(); ctx.arc(x, 492, current ? 34 : 28, 0, 6.29);
-    const g = ctx.createRadialGradient(x - 8, 482, 4, x, 492, 36);
+  ctx.beginPath(); ctx.moveTo(196, 444); ctx.lineTo(748, 444); ctx.stroke(); ctx.setLineDash([]);
+  RIVALS.forEach((rival, i) => {
+    const x = 196 + i * 276, done = i < G.node, current = i === G.node;
+    ctx.beginPath(); ctx.arc(x, 444, current ? 33 : 27, 0, 6.29);
+    const g = ctx.createRadialGradient(x - 8, 434, 4, x, 444, 35);
     if (done || current) { g.addColorStop(0, "#fff3c4"); g.addColorStop(0.55, "#ff8a1e"); g.addColorStop(1, "#c23c00"); }
     else { g.addColorStop(0, "#4a3423"); g.addColorStop(1, "#1d0f06"); }
     ctx.fillStyle = g; ctx.fill();
     ctx.lineWidth = 3; ctx.strokeStyle = current ? "#ffffff" : "#ffd23e"; ctx.stroke();
-    text(done ? "✓" : String(i + 1), x, 493, 26, done || current ? "#2b0f02" : "#e8c9a0", "center", 900, 0);
-    text(name, x, 544, 17, current ? "#ffffff" : "#e8c9a0", "center", 900, 1);
+    text(done ? "✓" : String(i + 1), x, 445, 25, done || current ? "#2b0f02" : "#e8c9a0", "center", 900, 0);
+    text(rival.place, x, 494, 16.5, current ? "#ffffff" : "#e8c9a0", "center", 900, 1);
+    text(rival.name + " · " + rival.life + " life", x, 518, 14.5, "#ffe2b8");
   });
-  text("CALDERA SMITH", 1052, 486, 26, "#ffb35c", "center", 900, 1);
-  text("keeper of the eleventh ember", 1052, 514, 16, "#ffe2b8");
-  drawButton(278, 584, 400, 66, "▶  START THE DUEL", () => { resetMatch(1); G.scene = "duel"; G.frozen = false; }, true, 28);
-  drawButton(700, 584, 252, 66, "CRISIS · ROUND 4", () => { crisisState(); G.frozen = false; }, false, 20);
-  text("Win x2 in a row = MAGMA CHAIN +7 · Eruption 3/3 burns both · 9 rounds or burn him to 0",
-    640, 688, 17, "#ffe2b8", "center", 800, 0);
+  text("CALDERA SMITH", 1064, 472, 25, "#ffb35c", "center", 900, 1);
+  text("keeper of the eleventh ember", 1064, 500, 15.5, "#ffe2b8");
+  if (G.boons.length) text("boons held: " + G.boons.join(" · "), 1064, 528, 14.5, "#9fe8c9");
+  drawButton(252, 556, 420, 62, "▶  START THE DUEL", () => { resetMatch(1, G.node); G.scene = "duel"; G.frozen = false; }, true, 27);
+  drawButton(692, 556, 260, 62, "CRISIS · ROUND 4", () => { crisisState(); }, false, 20);
+  text("Stations +2 · PAIR/RUN/TRIO/FORGE PACT previews · eruption: vent or blow · chain +7",
+    640, 664, 17, "#ffe2b8", "center", 800, 0);
+  text("Burn him to 0, or out-score him after round 9. Draft a boon after each rival.",
+    640, 692, 16, "#e8c9a0", "center", 800, 0);
 }
 
-// ---------- receipt scene ----------
-function drawReceipt(t) {
-  const win = G.result && G.result.win;
-  // both duelists, verdict between them
-  drawSmithPortrait(238, 300, 2.1);
-  text("CALDERA SMITH", 238, 452, 24, "#ffb35c", "center", 900, 1);
-  text(win ? "kneeling in the ash" : "still standing, still smug", 238, 480, 16, "#ffe2b8");
-  suitIcon("EMBER", 1042, 288, 2.6);
-  text("YOU · EMBERWRIGHT", 1042, 452, 24, "#ffb35c", "center", 900, 1);
-  text(win ? "eleven embers, claimed" : "embers banked for next time", 1042, 480, 16, "#ffe2b8");
+// ---------- boon draft ----------
+function drawBoon(t) {
+  text("★ " + RIVALS[G.node].place + " TAKEN ★", 640, 110, 46, "#ffd23e", "center", 900, 2);
+  text("Draft one boon before " + RIVALS[G.node + 1].name + " at " + RIVALS[G.node + 1].place, 640, 158, 21, "#ffe2b8");
+  BOONS.forEach((boon, i) => {
+    const x = 170 + i * 330, held = G.boons.includes(boon.name);
+    panel(x, 220, 300, 300, held ? "rgba(40,40,40,.9)" : "rgba(26,11,5,.94)");
+    suitIcon(boon.icon, x + 150, 320, 1.5);
+    text(boon.name, x + 150, 410, 26, held ? "#9a9a9a" : "#ffffff", "center", 900, 1);
+    text(boon.txt, x + 150, 444, 17, "#ffe2b8");
+    drawButton(x + 55, 472, 190, 40, held ? "HELD" : "DRAFT · " + (i + 1), () => pickBoon(i), !held, 18);
+  });
+  text("Score " + G.player.score + " — " + G.rival.score + " · life " + G.player.life + " — " + G.rival.life +
+    " · combos " + G.combos + " · chains " + G.chains, 640, 586, 19, "#e8c9a0", "center", 800, 0);
+}
 
-  panel(404, 66, 472, 578, "rgba(26,11,5,.94)");
-  text(win ? "★ VICTORY ★" : "✕ DEFEAT ✕", 640, 140, 52, win ? "#ffd23e" : "#ff7a5c", "center", 900, 2);
-  text(G.result.title, 640, 192, 25, "#ffffff", "center", 900, 0);
-  const sub = G.result.sub.split(" ");
-  let row = "", rows = [];
-  for (const w of sub) { if ((row + " " + w).length > 42) { rows.push(row); row = w; } else row = row ? row + " " + w : w; }
+// ---------- receipt ----------
+function drawReceipt(t) {
+  const win = G.result && G.result.win, rival = RIVALS[G.node];
+  drawSmithPortrait(232, 292, 2.0);
+  text(rival.name, 232, 442, 23, "#ffb35c", "center", 900, 1);
+  text(win ? "kneeling in the ash" : "still standing, still smug", 232, 470, 15.5, "#ffe2b8");
+  suitIcon("EMBER", 1048, 282, 2.5);
+  text("YOU · EMBERWRIGHT", 1048, 442, 23, "#ffb35c", "center", 900, 1);
+  text(win ? "eleven embers, claimed" : "embers banked for next time", 1048, 470, 15.5, "#ffe2b8");
+  panel(398, 52, 484, 616, "rgba(26,11,5,.94)");
+  text(win ? "★ VICTORY ★" : "✕ DEFEAT ✕", 640, 122, 50, win ? "#ffd23e" : "#ff7a5c", "center", 900, 2);
+  text(G.result.title, 640, 172, 24, "#ffffff", "center", 900, 0);
+  const words = G.result.sub.split(" "); let row = "", rows = [];
+  for (const w of words) { if ((row + " " + w).length > 44) { rows.push(row); row = w; } else row = row ? row + " " + w : w; }
   rows.push(row);
-  rows.forEach((r, i) => text(r, 640, 228 + i * 24, 17, "#ffe2b8"));
+  rows.forEach((r, i) => text(r, 640, 204 + i * 23, 16.5, "#ffe2b8"));
   ctx.strokeStyle = "rgba(255,170,90,.5)"; ctx.lineWidth = 1.6;
-  ctx.beginPath(); ctx.moveTo(446, 292); ctx.lineTo(834, 292); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(440, 262); ctx.lineTo(840, 262); ctx.stroke();
+  const held = G.stations.filter((s) => s.control === 1).length;
   const stats = [
     ["FINAL SCORE", G.player.score + "  —  " + G.rival.score],
     ["LIFE REMAINING", G.player.life + "  —  " + G.rival.life],
     ["ROUNDS WON", G.player.roundsWon + "  —  " + G.rival.roundsWon],
+    ["STATIONS HELD", held + " / 3"],
+    ["COMBOS LANDED", String(G.combos)],
     ["MAGMA CHAINS +7", String(G.chains)],
-    ["CALDERA ERUPTIONS", String(G.eruptions)],
-    ["ROUNDS FOUGHT", String(G.round) + " / " + MAX_ROUND],
+    ["ERUPTIONS", String(G.eruptions)],
+    ["BOONS", G.boons.length ? G.boons.join(", ") : "none"],
   ];
   stats.forEach(([k, v], i) => {
-    const y = 322 + i * 37;
-    if (i % 2 === 0) { rr(430, y - 18, 420, 36, 8); ctx.fillStyle = "rgba(255,140,50,.10)"; ctx.fill(); }
-    text(k, 452, y, 17, "#e8c9a0", "left", 800, 1);
-    text(v, 828, y, 21, "#ffffff", "right", 900, 0);
+    const y = 290 + i * 34;
+    if (i % 2 === 0) { rr(424, y - 16, 432, 33, 8); ctx.fillStyle = "rgba(255,140,50,.10)"; ctx.fill(); }
+    text(k, 446, y, 16, "#e8c9a0", "left", 800, 1);
+    text(v, 834, y, 19, "#ffffff", "right", 900, 0);
   });
-  drawButton(472, 524, 336, 56, "▶  DUEL AGAIN", () => { resetMatch(1); G.scene = "duel"; G.frozen = false; }, true, 25);
-  drawButton(522, 590, 236, 42, "TITLE / CAMPAIGN", () => { G.scene = "title"; G.frozen = false; }, false, 17);
+  drawButton(468, 568, 344, 52, "▶  DUEL AGAIN", () => { resetMatch(1, G.node); G.scene = "duel"; G.frozen = false; }, true, 24);
+  drawButton(522, 626, 236, 36, "TITLE / CAMPAIGN", () => { G.scene = "title"; G.frozen = false; }, false, 16);
 }
 
-// ---------- main loop ----------
+// ---------- main loop + boot ----------
 let lastTs = 0;
 function frame(ts) {
   const dt = Math.min(0.05, (ts - lastTs) / 1000 || 0.016); lastTs = ts;
@@ -727,7 +862,7 @@ function frame(ts) {
     if (G.flash > 0) G.flash = Math.max(0, G.flash - dt * 1.4);
     if (G.scene === "duel" && G.phase === "reveal") {
       G.revealT += dt;
-      if (G.revealT > 2.1) nextRound();
+      if (G.revealT > 2.4) nextRound();
     }
   }
   buttons.length = 0;
@@ -735,6 +870,7 @@ function frame(ts) {
   if (G.shake > 0) ctx.translate((rnd() - 0.5) * G.shake, (rnd() - 0.5) * G.shake);
   paintBackground(G.time);
   if (G.scene === "title") drawTitle(G.time);
+  else if (G.scene === "boon") drawBoon(G.time);
   else if (G.scene === "receipt") drawReceipt(G.time);
   else drawDuel(G.time);
   ctx.restore();
@@ -742,15 +878,15 @@ function frame(ts) {
   requestAnimationFrame(frame);
 }
 
-// ---------- boot: crisis checkpoint by default, scene deep-links supported ----------
 (function boot() {
   const scene = new URLSearchParams(window.location.search).get("scene");
-  if (scene === "title") { crisisState(); G.scene = "title"; }
+  if (scene === "title") { crisisState(); G.scene = "title"; G.node = 2; }
   else if (scene === "combo") comboState();
   else if (scene === "receipt") receiptState();
+  else if (scene === "boon") { crisisState(); G.node = 1; G.scene = "boon"; G.frozen = true; }
   else if (scene === "loss") { receiptState(); G.player.life = 0; G.rival.life = 14;
-    G.player.score = 63; G.rival.score = 88; G.player.roundsWon = 3; G.rival.roundsWon = 6;
+    G.player.score = 71; G.rival.score = 104; G.player.roundsWon = 3; G.rival.roundsWon = 6;
     G.result = { win: false, title: "PACT BROKEN — ASHES REMAIN", sub: "The Smith keeps his caldera. Stoke the embers and duel again." }; }
-  else crisisState(); // crisis + default: Round 4, both hands open, playable now
+  else crisisState();
   requestAnimationFrame(frame);
 })();

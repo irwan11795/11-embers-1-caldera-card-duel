@@ -12,21 +12,33 @@ Both hands lie open — this is a duel of reading, not luck.
 
 ## How to play
 
-- **Suit triangle:** Ember > Basalt > Ash > Ember. Suit advantage = **+4 power**.
-- Click a card (or press **1–5**) to strike. Higher power takes the round,
-  scores its power, and burns the loser for 3+ life.
-- **Magma Chain:** win two rounds in a row (and every win after) for **+7 score**.
-- **Eruption Meter 0/3:** ties and suit-advantage wins feed the caldera.
-  At 3/3 it erupts and burns **both** duelists for 4.
-- The Smith telegraphs his **intent** every round — AGGRESSIVE slams his
-  biggest card, COUNTER plays the suit that beats your strongest card,
-  GUARD holds back. His hand is open; punish what he shows you.
-- Burn him to 0 life, or out-score him after round 9. Win and loss receipts
-  close every duel; duel again from the receipt or the campaign title screen.
+- **Suit triangle:** Ember > Basalt > Ash > Ember. The **+4 badge pays only
+  against the rival's telegraphed suit** — the intent box shows which suit he
+  leads (AGGRESSIVE slams his biggest, COUNTER counters your strongest suit,
+  GUARD holds small). Preview power under each of your cards already counts it.
+- **Three forge stations — ANVIL (Basalt), BELLOWS (Ember), QUENCH (Ash).**
+  Win a round with a suit to claim its station; a station you hold gives
+  **+2 power** to that suit. Station score and holder are on the table.
+- **33 named cards, keyword per suit:** **BURN** (Ember, win: +2 burn),
+  **GUARD** (Basalt, lose: -3 damage taken), **VEIL** (Ash, no win: steal 3
+  score). Name and keyword are printed on every card face.
+- **Named combos, previewed per card before you play:** PAIR +5 (same value
+  as your last card), RUN +6 (value one off), TRIO +9 (three of a suit),
+  **FORGE PACT +12** (all three suits in a row). Win twice in a row for the
+  **MAGMA CHAIN +7** on top.
+- **Eruption Meter 0/3:** ties and suit-advantage wins feed the caldera. At
+  3/3 **you choose**: VENT (pay 5 score, heal 2) or LET IT BLOW (both burn
+  4, round winner banks +7).
+- **Campaign:** Ashen Gate (Gate Warden) -> Basalt Stairs (Stair Titan) ->
+  the Caldera Smith, with a **boon draft** between rivals (Ember Heart +8
+  life, Basalt Skin -1 damage taken, Ash Veil combos +3).
+- Click a card (or press **1-5**) to strike. Burn him to 0 life, or
+  out-score him after round 9. Win and loss receipts close every duel.
 
-The game boots straight into the Round 4 crisis checkpoint — eruption meter
-2/3, your Magma Chain armed, both hands open. `T` opens the campaign title,
-`R` restarts a fresh duel. Scene deep-links: `?scene=crisis|title|combo|receipt|loss`.
+The game boots straight into the Round 4 crisis checkpoint — stations split,
+eruption meter 2/3, combo previews live, both hands open. `T` opens the
+campaign title, `R` restarts, `V`/`B` answer an eruption. Scene deep-links:
+`?scene=crisis|title|combo|receipt|loss|boon`.
 
 ## Run it
 
