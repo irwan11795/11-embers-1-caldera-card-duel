@@ -19,8 +19,15 @@ import { fileURLToPath } from 'node:url';
 import { buildDossier } from './vendor/makefun-game.ts';
 import { DOSSIER_MAX_BYTES, DOSSIER_MAX_IMAGES, DossierError, GAME_PATH_MAX_BYTES, INDEX_HTML_MAX_BYTES, type DossierCaps } from './vendor/makefun-game.ts';
 
+// 11 EMBERS, 1 CALDERA — Forge Pact Duel (Meguri lane, Best Card Game 18 Des 2026):
+// duel kartu bengkel gunung berapi — suit Ember > Basalt > Ash, 3 stasiun forge
+// Anvil/Bellows/Quench, combo bernama berpreview, campaign 3 rival + boon draft.
+const GAME_TITLE = '11 EMBERS, 1 CALDERA — Forge Pact Duel';
+const FORGE_STATIONS = ['ANVIL', 'BELLOWS', 'QUENCH'] as const;
+
 const here = fileURLToPath(new URL('.', import.meta.url));
 const out = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
+void GAME_TITLE; void FORGE_STATIONS; // identitas entri; dossier dibangun dari game/ + screenshots/
 
 mkdirSync(out, { recursive: true });
 cpSync(join(here, 'game'), join(out, 'game'), { recursive: true });
