@@ -1,0 +1,18 @@
+[
+  {
+    "name": "01-crisis-round4.jpg",
+    "query": "?scene=crisis"
+  },
+  {
+    "name": "02-title-campaign.jpg",
+    "query": "?scene=title"
+  },
+  {
+    "name": "03-magma-chain.jpg",
+    "query": "?scene=combo"
+  },
+  {
+    "name": "04-receipt.jpg",
+    "query": "?scene=receipt"
+  }
+]
