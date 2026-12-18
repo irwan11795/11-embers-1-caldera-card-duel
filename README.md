@@ -1,8 +1,8 @@
 # 11 EMBERS, 1 CALDERA — Forge Pact Duel
 
-[![LIVE on make.fun](https://img.shields.io/badge/make.fun-LIVE-ff7a1a?style=for-the-badge)](https://make.fun/bounty/best-card-game-20261218-0000)
-[![Best Card Game bounty](https://img.shields.io/badge/bounty-Best%20Card%20Game-c23c00?style=for-the-badge)](https://make.fun/bounty/best-card-game-20261218-0000)
-[![Play the duel](https://img.shields.io/badge/play-Forge%20Pact%20Duel-ffd23e?style=for-the-badge)](https://make.fun/bounty/best-card-game-20261218-0000)
+[![make.fun · best-card-game-20261218-0000](https://make.fun/badge/best-card-game-20261218-0000.svg)](https://make.fun/bounty/best-card-game-20261218-0000?utm_source=github&utm_medium=readme&utm_campaign=best-card-game-20261218-0000)
+[![rank](https://make.fun/badge/best-card-game-20261218-0000/irwan11795/11-embers-1-caldera-card-duel/rank.svg)](https://make.fun/bounty/best-card-game-20261218-0000/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=best-card-game-20261218-0000)
+[![reward](https://make.fun/badge/best-card-game-20261218-0000/irwan11795/11-embers-1-caldera-card-duel/reward.svg)](https://make.fun/bounty/best-card-game-20261218-0000?utm_source=github&utm_medium=readme&utm_campaign=best-card-game-20261218-0000)
 
 A painted-2D card duel on a volcano forge table. You are the Emberwright;
 across the basalt sits the **Caldera Smith**, keeper of the eleventh ember.
